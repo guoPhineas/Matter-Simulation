@@ -11,7 +11,7 @@ import Swift_Matter
 struct DeviceDetailView: View {
     @Bindable var device: MatterDevice
     @Binding var simulator: MatterDeviceSimulator
-    let networkService: MatterNetworkService
+    let virtualMachineManager: MatterVirtualMachineManager
     @State private var pairingCode = ""
     @State private var commissioningMessage: String?
 
@@ -69,7 +69,6 @@ struct DeviceDetailView: View {
                             set: { _ in
                                 let state = simulator.togglePower(for: device.id)
                                 device.isOn = state.isOn
-                                networkService.setPower(state.isOn, for: device.id)
                             }
                         ))
                         .labelsHidden()
@@ -87,17 +86,31 @@ struct DeviceDetailView: View {
         GroupBox("Network Endpoint") {
             VStack(alignment: .leading, spacing: 10) {
                 DetailRow(label: "Device UUID", value: device.id.uuidString)
-                DetailRow(label: "IP address", value: device.ipAddress)
-                DetailRow(label: "Port", value: String(device.port))
-                Label(
-                    networkService.isRunning ? "UDP network service is running" : "UDP network service is stopped",
-                    systemImage: networkService.isRunning ? "network" : "network.slash"
+                DetailRow(
+                    label: "Guest DHCP address",
+                    value: device.guestIPAddress ?? "Waiting for Linux guest"
                 )
-                .foregroundStyle(networkService.isRunning ? .green : .secondary)
-                if let lastError = networkService.lastError {
+                DetailRow(
+                    label: "Guest MAC address",
+                    value: device.guestMACAddress ?? "Assigned by Virtualization.framework"
+                )
+                DetailRow(label: "Linux disk image", value: device.diskImagePath)
+                Label(
+                    vmStatusText,
+                    systemImage: vmStatusSymbol
+                )
+                .foregroundStyle(device.vmState == .running ? .green : .secondary)
+                if let lastError = virtualMachineManager.statuses[device.id]?.errorMessage {
                     Text(lastError)
                         .font(.caption)
                         .foregroundStyle(.red)
+                }
+                HStack {
+                    Button(device.vmState == .running ? "Stop Linux guest" : "Start Linux guest") {
+                        toggleVirtualMachine()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(device.vmState == .starting || device.vmState == .stopping)
                 }
             }
             .padding(.vertical, 4)
@@ -148,16 +161,50 @@ struct DeviceDetailView: View {
     }
 
     private func commissionDevice() {
-        guard networkService.commission(
-            deviceID: device.id,
-            pairingCode: pairingCode
-        ) else {
+        guard pairingCode == device.pairingCode else {
             commissioningMessage = "The pairing code is invalid."
             return
         }
         let state = simulator.commission(deviceID: device.id)
         device.isCommissioned = state.isCommissioned
         commissioningMessage = "The device is now available to Matter controllers on the simulated network."
+    }
+
+    private var vmStatusText: String {
+        switch device.vmState {
+        case .running:
+            "Linux guest is running with bridged networking"
+        case .starting:
+            "Starting Linux guest"
+        case .stopping:
+            "Stopping Linux guest"
+        case .failed:
+            "Linux guest failed to start"
+        case .stopped:
+            "Linux guest is stopped"
+        }
+    }
+
+    private var vmStatusSymbol: String {
+        device.vmState == .running ? "network" : "network.slash"
+    }
+
+    private func toggleVirtualMachine() {
+        Task {
+            if device.vmState == .running {
+                await virtualMachineManager.stop(deviceID: device.id)
+            } else {
+                await virtualMachineManager.start(
+                    deviceID: device.id,
+                    guest: device.guestConfiguration
+                )
+            }
+            if let status = virtualMachineManager.statuses[device.id] {
+                device.vmState = status.state
+                device.guestIPAddress = status.ipAddress
+                device.guestMACAddress = status.macAddress
+            }
+        }
     }
 }
 

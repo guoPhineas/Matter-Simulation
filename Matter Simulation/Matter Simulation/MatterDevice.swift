@@ -14,8 +14,10 @@ final class MatterDevice {
     var id: UUID
     var name: String
     var kindRawValue: String
-    var ipAddress: String
-    var port: Int
+    var diskImagePath: String
+    var guestIPAddress: String?
+    var guestMACAddress: String?
+    var vmStateRawValue: String
     var pairingCode: String
     var isOn: Bool
     var isCommissioned: Bool
@@ -25,8 +27,10 @@ final class MatterDevice {
         id: UUID = UUID(),
         name: String,
         kind: MatterDeviceKind,
-        ipAddress: String,
-        port: Int,
+        diskImagePath: String,
+        guestIPAddress: String? = nil,
+        guestMACAddress: String? = nil,
+        vmState: MatterVirtualMachineState = .stopped,
         pairingCode: String = MatterDevice.makePairingCode(),
         isOn: Bool = false,
         isCommissioned: Bool = false,
@@ -35,8 +39,10 @@ final class MatterDevice {
         self.id = id
         self.name = name
         self.kindRawValue = kind.rawValue
-        self.ipAddress = ipAddress
-        self.port = port
+        self.diskImagePath = diskImagePath
+        self.guestIPAddress = guestIPAddress
+        self.guestMACAddress = guestMACAddress
+        self.vmStateRawValue = vmState.rawValue
         self.pairingCode = pairingCode
         self.isOn = isOn
         self.isCommissioned = isCommissioned
@@ -48,13 +54,13 @@ final class MatterDevice {
         set { kindRawValue = newValue.rawValue }
     }
 
-    var descriptor: MatterDeviceDescriptor {
-        MatterDeviceDescriptor(
-            id: id,
-            kind: kind,
-            ipAddress: ipAddress,
-            port: port
-        )
+    var vmState: MatterVirtualMachineState {
+        get { MatterVirtualMachineState(rawValue: vmStateRawValue) ?? .stopped }
+        set { vmStateRawValue = newValue.rawValue }
+    }
+
+    var guestConfiguration: MatterLinuxGuestConfiguration {
+        MatterLinuxGuestConfiguration(diskImagePath: diskImagePath)
     }
 
     private static func makePairingCode() -> String {

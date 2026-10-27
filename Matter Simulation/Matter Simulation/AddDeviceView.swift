@@ -12,8 +12,7 @@ struct AddDeviceView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var kind: MatterDeviceKind = .light
-    @State private var ipAddress = "192.168.1.100"
-    @State private var port = "5540"
+    @State private var diskImagePath = ""
     @State private var validationMessage: String?
 
     let onCreate: (MatterDevice) -> Void
@@ -31,18 +30,19 @@ struct AddDeviceView: View {
                     }
                 }
 
-                Section("Network Endpoint") {
-                    TextField("IP address", text: $ipAddress)
+                Section("Linux Guest") {
+                    TextField("Bootable Linux disk image path", text: $diskImagePath)
                         .textContentType(.URL)
-                    TextField("Port", text: $port)
-                        .onChange(of: port) { _, value in
-                            port = value.filter(\.isNumber)
-                        }
+                    Text(
+                        "The guest must contain a Matter device agent configured to use DHCP. Its bridged network interface will request an address from the physical router."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 }
 
                 Section {
                     Label(
-                        "A pairing code and device UUID will be generated automatically.",
+                        "A pairing code and device UUID will be generated automatically. The device receives its LAN address inside the Linux guest.",
                         systemImage: "wand.and.stars"
                     )
                     .foregroundStyle(.secondary)
@@ -75,22 +75,16 @@ struct AddDeviceView: View {
     }
 
     private func createDevice() {
-        guard let parsedPort = Int(port), (1...65535).contains(parsedPort) else {
-            validationMessage = "Enter a valid port between 1 and 65535."
-            return
-        }
-
-        let trimmedIP = ipAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedIP.isEmpty, !trimmedIP.contains(" ") else {
-            validationMessage = "Enter a valid local network IP address."
+        let trimmedDiskImagePath = diskImagePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedDiskImagePath.isEmpty else {
+            validationMessage = "Choose a bootable Linux disk image before creating the device."
             return
         }
 
         let device = MatterDevice(
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
             kind: kind,
-            ipAddress: trimmedIP,
-            port: parsedPort
+            diskImagePath: trimmedDiskImagePath
         )
         onCreate(device)
         dismiss()

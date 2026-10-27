@@ -15,7 +15,7 @@ struct ContentView: View {
     @State private var selectedDeviceID: UUID?
     @State private var isPresentingAddDevice = false
     @State private var simulator = MatterDeviceSimulator()
-    @State private var networkService = MatterNetworkService()
+    @State private var virtualMachineManager = MatterVirtualMachineManager()
 
     var body: some View {
         NavigationSplitView {
@@ -49,7 +49,7 @@ struct ContentView: View {
                 DeviceDetailView(
                     device: selectedDevice,
                     simulator: $simulator,
-                    networkService: networkService
+                    virtualMachineManager: virtualMachineManager
                 )
             } else {
                 ContentUnavailableView(
@@ -63,53 +63,46 @@ struct ContentView: View {
             AddDeviceView { device in
                 modelContext.insert(device)
                 simulator.register(
-                    descriptor: device.descriptor,
-                    initialState: MatterDeviceState(
-                        isOn: device.isOn,
-                        isCommissioned: device.isCommissioned
-                    )
-                )
-                networkService.register(
-                    descriptor: device.descriptor,
-                    name: device.name,
-                    pairingCode: device.pairingCode,
+                    deviceID: device.id,
                     initialState: MatterDeviceState(
                         isOn: device.isOn,
                         isCommissioned: device.isCommissioned
                     )
                 )
                 selectedDeviceID = device.id
+                Task {
+                    await virtualMachineManager.start(
+                        deviceID: device.id,
+                        guest: device.guestConfiguration
+                    )
+                    syncStatus(for: device)
+                }
             }
         }
         .onAppear {
-            networkService.start()
-            networkService.onStateChange = { deviceID, state in
-                guard let device = try? modelContext.fetch(FetchDescriptor<MatterDevice>())
-                    .first(where: { $0.id == deviceID }) else { return }
-                device.isOn = state.isOn
-                device.isCommissioned = state.isCommissioned
-            }
             for device in devices {
                 simulator.register(
-                    descriptor: device.descriptor,
+                    deviceID: device.id,
                     initialState: MatterDeviceState(
                         isOn: device.isOn,
                         isCommissioned: device.isCommissioned
                     )
                 )
-                networkService.register(
-                    descriptor: device.descriptor,
-                    name: device.name,
-                    pairingCode: device.pairingCode,
-                    initialState: MatterDeviceState(
-                        isOn: device.isOn,
-                        isCommissioned: device.isCommissioned
+                Task {
+                    await virtualMachineManager.start(
+                        deviceID: device.id,
+                        guest: device.guestConfiguration
                     )
-                )
+                    syncStatus(for: device)
+                }
             }
         }
         .onDisappear {
-            networkService.stop()
+            for device in devices {
+                Task {
+                    await virtualMachineManager.stop(deviceID: device.id)
+                }
+            }
         }
     }
 
@@ -119,11 +112,20 @@ struct ContentView: View {
 
     private func delete(_ device: MatterDevice) {
         simulator.remove(deviceID: device.id)
-        networkService.unregister(deviceID: device.id)
+        Task {
+            await virtualMachineManager.remove(deviceID: device.id)
+        }
         modelContext.delete(device)
         if selectedDeviceID == device.id {
             selectedDeviceID = nil
         }
+    }
+
+    private func syncStatus(for device: MatterDevice) {
+        guard let status = virtualMachineManager.statuses[device.id] else { return }
+        device.vmState = status.state
+        device.guestIPAddress = status.ipAddress
+        device.guestMACAddress = status.macAddress
     }
 
     private func delete(offsets: IndexSet) {
@@ -149,6 +151,9 @@ private struct DeviceRow: View {
                 Text(device.kind.displayName)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Text(device.vmState.rawValue.capitalized)
+                    .font(.caption2)
+                    .foregroundStyle(device.vmState == .running ? .green : .secondary)
             }
 
             Spacer()
