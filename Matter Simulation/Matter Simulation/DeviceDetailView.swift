@@ -12,6 +12,7 @@ struct DeviceDetailView: View {
     @Bindable var device: MatterDevice
     @Binding var simulator: MatterDeviceSimulator
     let virtualMachineManager: MatterVirtualMachineManager
+    let guestControlClient: MatterGuestControlClient
     @State private var pairingCode = ""
     @State private var commissioningMessage: String?
 
@@ -66,9 +67,10 @@ struct DeviceDetailView: View {
                         Spacer()
                         Toggle("Power", isOn: Binding(
                             get: { device.isOn },
-                            set: { _ in
-                                let state = simulator.togglePower(for: device.id)
-                                device.isOn = state.isOn
+                            set: { newValue in
+                                Task {
+                                    await setPower(newValue)
+                                }
                             }
                         ))
                         .labelsHidden()
@@ -165,9 +167,47 @@ struct DeviceDetailView: View {
             commissioningMessage = "The pairing code is invalid."
             return
         }
-        let state = simulator.commission(deviceID: device.id)
-        device.isCommissioned = state.isCommissioned
-        commissioningMessage = "The device is now available to Matter controllers on the simulated network."
+        Task {
+            do {
+                let state = try await guestControlClient.send(
+                    MatterControlMessage(
+                        kind: .commission,
+                        deviceID: device.id,
+                        pairingCode: pairingCode
+                    ),
+                    to: try guestAddress()
+                )
+                device.isCommissioned = state.isCommissioned
+                device.isOn = state.isOn
+                commissioningMessage = "The Linux guest accepted the commissioning request."
+            } catch {
+                commissioningMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func setPower(_ value: Bool) async {
+        do {
+            let state = try await guestControlClient.send(
+                MatterControlMessage(
+                    kind: .setPower,
+                    deviceID: device.id,
+                    requestedPower: value
+                ),
+                to: try guestAddress()
+            )
+            device.isOn = state.isOn
+            device.isCommissioned = state.isCommissioned
+        } catch {
+            commissioningMessage = error.localizedDescription
+        }
+    }
+
+    private func guestAddress() throws -> String {
+        guard let address = device.guestIPAddress, !address.isEmpty else {
+            throw MatterGuestControlError.deviceNotFound
+        }
+        return address
     }
 
     private var vmStatusText: String {

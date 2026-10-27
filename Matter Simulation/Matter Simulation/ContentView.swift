@@ -16,6 +16,7 @@ struct ContentView: View {
     @State private var isPresentingAddDevice = false
     @State private var simulator = MatterDeviceSimulator()
     @State private var virtualMachineManager = MatterVirtualMachineManager()
+    @State private var guestControlClient = MatterGuestControlClient()
 
     var body: some View {
         NavigationSplitView {
@@ -49,7 +50,8 @@ struct ContentView: View {
                 DeviceDetailView(
                     device: selectedDevice,
                     simulator: $simulator,
-                    virtualMachineManager: virtualMachineManager
+                    virtualMachineManager: virtualMachineManager,
+                    guestControlClient: guestControlClient
                 )
             } else {
                 ContentUnavailableView(
@@ -76,6 +78,7 @@ struct ContentView: View {
                         guest: device.guestConfiguration
                     )
                     syncStatus(for: device)
+                    await discoverGuest(for: device)
                 }
             }
         }
@@ -94,6 +97,7 @@ struct ContentView: View {
                         guest: device.guestConfiguration
                     )
                     syncStatus(for: device)
+                    await discoverGuest(for: device)
                 }
             }
         }
@@ -126,6 +130,18 @@ struct ContentView: View {
         device.vmState = status.state
         device.guestIPAddress = status.ipAddress
         device.guestMACAddress = status.macAddress
+    }
+
+    private func discoverGuest(for device: MatterDevice) async {
+        guard device.vmState == .running else { return }
+        do {
+            let result = try await guestControlClient.discover(deviceID: device.id)
+            device.guestIPAddress = result.address
+            device.isOn = result.state.isOn
+            device.isCommissioned = result.state.isCommissioned
+        } catch {
+            device.vmState = .failed
+        }
     }
 
     private func delete(offsets: IndexSet) {

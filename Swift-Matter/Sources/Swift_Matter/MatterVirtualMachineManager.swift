@@ -32,7 +32,7 @@ public final class MatterVirtualMachineManager {
 
 #if os(macOS)
         do {
-            let configuration = try makeConfiguration(guest: guest)
+            let configuration = try makeConfiguration(deviceID: deviceID, guest: guest)
             let virtualMachine = VZVirtualMachine(configuration: configuration)
             virtualMachines[deviceID] = virtualMachine
             try await virtualMachine.start()
@@ -116,6 +116,7 @@ public final class MatterVirtualMachineManager {
 
 #if os(macOS)
     private func makeConfiguration(
+        deviceID: UUID,
         guest: MatterLinuxGuestConfiguration
     ) throws -> VZVirtualMachineConfiguration {
         let configuration = VZVirtualMachineConfiguration()
@@ -123,6 +124,14 @@ public final class MatterVirtualMachineManager {
         configuration.memorySize = guest.initialRAMSize
 
         let diskURL = URL(fileURLWithPath: guest.diskImagePath)
+        guard FileManager.default.fileExists(atPath: diskURL.path) else {
+            throw MatterVirtualMachineError.diskImageNotFound(diskURL.path)
+        }
+        guard diskURL.pathExtension.lowercased() != "qcow2" else {
+            throw MatterVirtualMachineError.unsupportedDiskImageFormat(
+                "QCOW2 images are not supported directly. Convert the image to raw format before selecting it."
+            )
+        }
         let diskAttachment = try VZDiskImageStorageDeviceAttachment(
             url: diskURL,
             readOnly: false
@@ -138,8 +147,32 @@ public final class MatterVirtualMachineManager {
             )
             configuration.bootLoader = bootLoader
         } else {
-            configuration.bootLoader = VZEFIBootLoader()
+            let variableStoreDirectory = try efiVariableStoreDirectory()
+                .appendingPathComponent(deviceID.uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(
+                at: variableStoreDirectory,
+                withIntermediateDirectories: true
+            )
+
+            let variableStoreURL = variableStoreDirectory
+                .appendingPathComponent("efi-variable-store")
+            let variableStore: VZEFIVariableStore
+            if FileManager.default.fileExists(atPath: variableStoreURL.path) {
+                variableStore = VZEFIVariableStore(url: variableStoreURL)
+            } else {
+                variableStore = try VZEFIVariableStore(
+                    creatingVariableStoreAt: variableStoreURL,
+                    options: []
+                )
+            }
+
+            let bootLoader = VZEFIBootLoader()
+            bootLoader.variableStore = variableStore
+            configuration.bootLoader = bootLoader
         }
+        let platform = VZGenericPlatformConfiguration()
+        platform.machineIdentifier = VZGenericMachineIdentifier()
+        configuration.platform = platform
 
         guard let bridgedInterface = VZBridgedNetworkInterface.networkInterfaces.first else {
             throw MatterVirtualMachineError.noBridgedNetworkInterface
@@ -155,16 +188,39 @@ public final class MatterVirtualMachineManager {
         try configuration.validate()
         return configuration
     }
+
+    private func efiVariableStoreDirectory() throws -> URL {
+        let applicationSupport = try FileManager.default.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        )
+        let directory = applicationSupport
+            .appendingPathComponent("Matter Simulation", isDirectory: true)
+            .appendingPathComponent("EFI", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true
+        )
+        return directory
+    }
 #endif
 }
 
 public enum MatterVirtualMachineError: LocalizedError, Sendable {
     case noBridgedNetworkInterface
+    case diskImageNotFound(String)
+    case unsupportedDiskImageFormat(String)
 
     public var errorDescription: String? {
         switch self {
         case .noBridgedNetworkInterface:
             "No eligible physical network interface is available for bridged networking."
+        case .diskImageNotFound(let path):
+            "The Linux disk image does not exist: \(path)"
+        case .unsupportedDiskImageFormat(let message):
+            message
         }
     }
 }
