@@ -7,6 +7,7 @@
 
 import SwiftUI
 import Swift_Matter
+import AppKit
 
 struct AddDeviceView: View {
     @Environment(\.dismiss) private var dismiss
@@ -31,8 +32,30 @@ struct AddDeviceView: View {
                 }
 
                 Section("Linux Guest") {
-                    TextField("Bootable Linux disk image path", text: $diskImagePath)
-                        .textContentType(.URL)
+                    HStack(spacing: 12) {
+                        Image(systemName: "externaldrive")
+                            .foregroundStyle(.secondary)
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(diskImagePath.isEmpty ? "No disk image selected" : URL(fileURLWithPath: diskImagePath).lastPathComponent)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+
+                            if !diskImagePath.isEmpty {
+                                Text(diskImagePath)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                        }
+
+                        Spacer()
+
+                        Button("Choose…") {
+                            chooseDiskImage()
+                        }
+                    }
                     Text(
                         "The guest must contain a Matter device agent configured to use DHCP. Its bridged network interface will request an address from the physical router."
                     )
@@ -80,6 +103,10 @@ struct AddDeviceView: View {
             validationMessage = "Choose a bootable Linux disk image before creating the device."
             return
         }
+        guard FileManager.default.fileExists(atPath: trimmedDiskImagePath) else {
+            validationMessage = "The selected Linux disk image could not be found."
+            return
+        }
 
         let device = MatterDevice(
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -88,5 +115,23 @@ struct AddDeviceView: View {
         )
         onCreate(device)
         dismiss()
+    }
+
+    private func chooseDiskImage() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Linux Disk Image"
+        panel.message = "Select a bootable Linux guest disk image."
+        panel.prompt = "Choose"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = false
+
+        guard panel.runModal() == .OK, let url = panel.url else {
+            return
+        }
+
+        diskImagePath = url.path
+        validationMessage = nil
     }
 }
