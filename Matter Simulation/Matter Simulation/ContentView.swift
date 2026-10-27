@@ -7,76 +7,132 @@
 
 import SwiftUI
 import SwiftData
+import Swift_Matter
 
 struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
-    @Query private var items: [Item]
+    @Query(sort: \MatterDevice.createdAt) private var devices: [MatterDevice]
+    @State private var selectedDeviceID: UUID?
+    @State private var isPresentingAddDevice = false
+    @State private var simulator = MatterDeviceSimulator()
 
     var body: some View {
-        NavigationViewWrapper {
-            List {
-                ForEach(items) { item in
-                    NavigationLink {
-                        Text("Item at \(item.timestamp, format: Date.FormatStyle(date: .numeric, time: .standard))")
-                    } label: {
-                        Text(item.timestamp, format: Date.FormatStyle(date: .numeric, time: .standard))
+        NavigationSplitView {
+            List(selection: $selectedDeviceID) {
+                Section("Simulated Devices") {
+                    ForEach(devices) { device in
+                        DeviceRow(device: device)
+                            .tag(device.id)
+                            .contextMenu {
+                                Button("Delete", role: .destructive) {
+                                    delete(device)
+                                }
+                            }
                     }
+                    .onDelete(perform: delete)
                 }
-                .onDelete(perform: deleteItems)
             }
-#if os(macOS)
-            .navigationSplitViewColumnWidth(min: 180, ideal: 200)
-#endif
+            .navigationTitle("Matter Devices")
             .toolbar {
-#if os(iOS)
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    EditButton()
-                }
-#endif
                 ToolbarItem {
-                    Button(action: addItem) {
-                        Label("Add Item", systemImage: "plus")
+                    Button {
+                        isPresentingAddDevice = true
+                    } label: {
+                        Label("Add Device", systemImage: "plus")
                     }
+                    .help("Add a simulated Matter device")
                 }
             }
-        }
-    }
-
-    private func addItem() {
-        withAnimation {
-            let newItem = Item(timestamp: Date())
-            modelContext.insert(newItem)
-        }
-    }
-
-    private func deleteItems(offsets: IndexSet) {
-        withAnimation {
-            for index in offsets {
-                modelContext.delete(items[index])
+        } detail: {
+            if let selectedDevice {
+                DeviceDetailView(
+                    device: selectedDevice,
+                    simulator: $simulator
+                )
+            } else {
+                ContentUnavailableView(
+                    "No Device Selected",
+                    systemImage: "sensor.tag.radiowaves.forward",
+                    description: Text("Select a simulated device or add a new one.")
+                )
             }
+        }
+        .sheet(isPresented: $isPresentingAddDevice) {
+            AddDeviceView { device in
+                modelContext.insert(device)
+                simulator.register(
+                    descriptor: device.descriptor,
+                    initialState: MatterDeviceState(
+                        isOn: device.isOn,
+                        isCommissioned: device.isCommissioned
+                    )
+                )
+                selectedDeviceID = device.id
+            }
+        }
+        .onAppear {
+            for device in devices {
+                simulator.register(
+                    descriptor: device.descriptor,
+                    initialState: MatterDeviceState(
+                        isOn: device.isOn,
+                        isCommissioned: device.isCommissioned
+                    )
+                )
+            }
+        }
+    }
+
+    private var selectedDevice: MatterDevice? {
+        devices.first { $0.id == selectedDeviceID }
+    }
+
+    private func delete(_ device: MatterDevice) {
+        simulator.remove(deviceID: device.id)
+        modelContext.delete(device)
+        if selectedDeviceID == device.id {
+            selectedDeviceID = nil
+        }
+    }
+
+    private func delete(offsets: IndexSet) {
+        for index in offsets {
+            delete(devices[index])
         }
     }
 }
 
-fileprivate struct NavigationViewWrapper<Content: View>: View {
-    let content: () -> Content
+private struct DeviceRow: View {
+    let device: MatterDevice
 
     var body: some View {
-#if os(macOS)
-        NavigationSplitView {
-            content()
-        } detail: {
-            Text("Select an item")
+        HStack(spacing: 12) {
+            Image(systemName: device.kind.systemImage)
+                .font(.title3)
+                .foregroundStyle(device.isOn ? .yellow : .secondary)
+                .frame(width: 24)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(device.name)
+                    .font(.headline)
+                Text(device.kind.displayName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Circle()
+                .fill(device.isCommissioned ? .green : .secondary)
+                .frame(width: 8, height: 8)
+                .help(device.isCommissioned ? "Commissioned" : "Not commissioned")
         }
-#else
-        NavigationStack {
-            content()
-        }
-#endif
+        .padding(.vertical, 4)
     }
 }
 
 #Preview {
     ContentView()
-        .modelContainer(for: Item.self, inMemory: true)
+        .modelContainer(for: MatterDevice.self, inMemory: true)
+        .frame(minWidth: 800, minHeight: 500)
 }

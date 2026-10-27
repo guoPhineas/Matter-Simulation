@@ -6,6 +6,10 @@
 	objectVersion = 110;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		BA7DB3C63090BEE60021AE3B /* Swift-Matter in Frameworks */ = {isa = PBXBuildFile; productRef = BA7DB3C53090BEE60021AE3B /* Swift-Matter */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		BA7DB3B43090BC830021AE3B /* Matter Simulation.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Matter Simulation.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -22,6 +26,7 @@
 		BA7DB3B13090BC830021AE3B /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			files = (
+				BA7DB3C63090BEE60021AE3B /* Swift-Matter in Frameworks */,
 			);
 		};
 /* End PBXFrameworksBuildPhase section */
@@ -60,6 +65,9 @@
 				BA7DB3B63090BC830021AE3B /* Matter Simulation */,
 			);
 			name = "Matter Simulation";
+			packageProductDependencies = (
+				BA7DB3C53090BEE60021AE3B /* Swift-Matter */,
+			);
 			productName = "Matter Simulation";
 			productReference = BA7DB3B43090BC830021AE3B /* Matter Simulation.app */;
 			productType = "com.apple.product-type.application";
@@ -88,6 +96,9 @@
 			);
 			mainGroup = BA7DB3AB3090BC830021AE3B;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				BA7DB3C43090BEE60021AE3B /* XCLocalSwiftPackageReference "../Swift-Matter" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = BA7DB3B53090BC830021AE3B /* Products */;
 			projectDirPath = "";
@@ -339,6 +350,20 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		BA7DB3C43090BEE60021AE3B /* XCLocalSwiftPackageReference "../Swift-Matter" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "../Swift-Matter";
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		BA7DB3C53090BEE60021AE3B /* Swift-Matter */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = "Swift-Matter";
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = BA7DB3AC3090BC830021AE3B /* Project object */;
 	validationLevel = 1;
