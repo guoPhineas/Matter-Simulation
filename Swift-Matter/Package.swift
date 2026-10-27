@@ -5,6 +5,9 @@ import PackageDescription
 
 let package = Package(
     name: "Swift-Matter",
+    platforms: [
+        .macOS(.v14),
+    ],
     products: [
         // Products define the executables and libraries a package produces, making them visible to other packages.
         .library(
@@ -20,6 +23,10 @@ let package = Package(
             swiftSettings: [
                 .enableUpcomingFeature("ApproachableConcurrency"),
             ],
+        ),
+        .testTarget(
+            name: "Swift_MatterTests",
+            dependencies: ["Swift_Matter"]
         ),
 
     ]

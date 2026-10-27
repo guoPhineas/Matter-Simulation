@@ -15,6 +15,7 @@ struct ContentView: View {
     @State private var selectedDeviceID: UUID?
     @State private var isPresentingAddDevice = false
     @State private var simulator = MatterDeviceSimulator()
+    @State private var networkService = MatterNetworkService()
 
     var body: some View {
         NavigationSplitView {
@@ -47,7 +48,8 @@ struct ContentView: View {
             if let selectedDevice {
                 DeviceDetailView(
                     device: selectedDevice,
-                    simulator: $simulator
+                    simulator: $simulator,
+                    networkService: networkService
                 )
             } else {
                 ContentUnavailableView(
@@ -67,10 +69,26 @@ struct ContentView: View {
                         isCommissioned: device.isCommissioned
                     )
                 )
+                networkService.register(
+                    descriptor: device.descriptor,
+                    name: device.name,
+                    pairingCode: device.pairingCode,
+                    initialState: MatterDeviceState(
+                        isOn: device.isOn,
+                        isCommissioned: device.isCommissioned
+                    )
+                )
                 selectedDeviceID = device.id
             }
         }
         .onAppear {
+            networkService.start()
+            networkService.onStateChange = { deviceID, state in
+                guard let device = try? modelContext.fetch(FetchDescriptor<MatterDevice>())
+                    .first(where: { $0.id == deviceID }) else { return }
+                device.isOn = state.isOn
+                device.isCommissioned = state.isCommissioned
+            }
             for device in devices {
                 simulator.register(
                     descriptor: device.descriptor,
@@ -79,7 +97,19 @@ struct ContentView: View {
                         isCommissioned: device.isCommissioned
                     )
                 )
+                networkService.register(
+                    descriptor: device.descriptor,
+                    name: device.name,
+                    pairingCode: device.pairingCode,
+                    initialState: MatterDeviceState(
+                        isOn: device.isOn,
+                        isCommissioned: device.isCommissioned
+                    )
+                )
             }
+        }
+        .onDisappear {
+            networkService.stop()
         }
     }
 
@@ -89,6 +119,7 @@ struct ContentView: View {
 
     private func delete(_ device: MatterDevice) {
         simulator.remove(deviceID: device.id)
+        networkService.unregister(deviceID: device.id)
         modelContext.delete(device)
         if selectedDeviceID == device.id {
             selectedDeviceID = nil

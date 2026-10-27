@@ -11,6 +11,7 @@ import Swift_Matter
 struct DeviceDetailView: View {
     @Bindable var device: MatterDevice
     @Binding var simulator: MatterDeviceSimulator
+    let networkService: MatterNetworkService
     @State private var pairingCode = ""
     @State private var commissioningMessage: String?
 
@@ -68,6 +69,7 @@ struct DeviceDetailView: View {
                             set: { _ in
                                 let state = simulator.togglePower(for: device.id)
                                 device.isOn = state.isOn
+                                networkService.setPower(state.isOn, for: device.id)
                             }
                         ))
                         .labelsHidden()
@@ -87,6 +89,16 @@ struct DeviceDetailView: View {
                 DetailRow(label: "Device UUID", value: device.id.uuidString)
                 DetailRow(label: "IP address", value: device.ipAddress)
                 DetailRow(label: "Port", value: String(device.port))
+                Label(
+                    networkService.isRunning ? "UDP network service is running" : "UDP network service is stopped",
+                    systemImage: networkService.isRunning ? "network" : "network.slash"
+                )
+                .foregroundStyle(networkService.isRunning ? .green : .secondary)
+                if let lastError = networkService.lastError {
+                    Text(lastError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
             }
             .padding(.vertical, 4)
         }
@@ -136,6 +148,13 @@ struct DeviceDetailView: View {
     }
 
     private func commissionDevice() {
+        guard networkService.commission(
+            deviceID: device.id,
+            pairingCode: pairingCode
+        ) else {
+            commissioningMessage = "The pairing code is invalid."
+            return
+        }
         let state = simulator.commission(deviceID: device.id)
         device.isCommissioned = state.isCommissioned
         commissioningMessage = "The device is now available to Matter controllers on the simulated network."
