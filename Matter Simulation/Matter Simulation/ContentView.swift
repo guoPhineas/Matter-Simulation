@@ -14,16 +14,14 @@ struct ContentView: View {
     @Query(sort: \MatterDevice.createdAt) private var devices: [MatterDevice]
     @State private var selectedDeviceID: UUID?
     @State private var isPresentingAddDevice = false
-    @State private var simulator = MatterDeviceSimulator()
-    @State private var virtualMachineManager = MatterVirtualMachineManager()
-    @State private var guestControlClient = MatterGuestControlClient()
+    @Environment(SimulationStore.self) private var store
 
     var body: some View {
         NavigationSplitView {
             List(selection: $selectedDeviceID) {
                 Section("Simulated Devices") {
                     ForEach(devices) { device in
-                        DeviceRow(device: device)
+                        DeviceRow(device: device, snapshot: store.snapshot(for: device.id))
                             .tag(device.id)
                             .contextMenu {
                                 Button("Delete", role: .destructive) {
@@ -47,12 +45,7 @@ struct ContentView: View {
             }
         } detail: {
             if let selectedDevice {
-                DeviceDetailView(
-                    device: selectedDevice,
-                    simulator: $simulator,
-                    virtualMachineManager: virtualMachineManager,
-                    guestControlClient: guestControlClient
-                )
+                DeviceDetailView(device: selectedDevice, store: store)
             } else {
                 ContentUnavailableView(
                     "No Device Selected",
@@ -62,52 +55,18 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $isPresentingAddDevice) {
-            AddDeviceView { device in
+            AddDeviceView(usedPorts: Set(devices.map(\.port))) { device in
                 modelContext.insert(device)
-                simulator.register(
-                    deviceID: device.id,
-                    initialState: MatterDeviceState(
-                        isOn: device.isOn,
-                        isCommissioned: device.isCommissioned
-                    )
-                )
+                do { try modelContext.save() }
+                catch { modelContext.delete(device); throw error }
                 selectedDeviceID = device.id
-                Task {
-                    await virtualMachineManager.start(
-                        deviceID: device.id,
-                        guest: device.guestConfiguration
-                    )
-                    syncStatus(for: device)
-                    await discoverGuest(for: device)
-                }
+                Task { await store.start(device, context: modelContext) }
             }
         }
-        .onAppear {
-            for device in devices {
-                simulator.register(
-                    deviceID: device.id,
-                    initialState: MatterDeviceState(
-                        isOn: device.isOn,
-                        isCommissioned: device.isCommissioned
-                    )
-                )
-                Task {
-                    await virtualMachineManager.start(
-                        deviceID: device.id,
-                        guest: device.guestConfiguration
-                    )
-                    syncStatus(for: device)
-                    await discoverGuest(for: device)
-                }
-            }
-        }
-        .onDisappear {
-            for device in devices {
-                Task {
-                    await virtualMachineManager.stop(deviceID: device.id)
-                }
-            }
-        }
+        .task { await store.restore(devices, context: modelContext) }
+        .alert("Device Error", isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
+            Button("OK") { store.errorMessage = nil }
+        } message: { Text(store.errorMessage ?? "") }
     }
 
     private var selectedDevice: MatterDevice? {
@@ -115,33 +74,8 @@ struct ContentView: View {
     }
 
     private func delete(_ device: MatterDevice) {
-        simulator.remove(deviceID: device.id)
-        Task {
-            await virtualMachineManager.remove(deviceID: device.id)
-        }
-        modelContext.delete(device)
-        if selectedDeviceID == device.id {
-            selectedDeviceID = nil
-        }
-    }
-
-    private func syncStatus(for device: MatterDevice) {
-        guard let status = virtualMachineManager.statuses[device.id] else { return }
-        device.vmState = status.state
-        device.guestIPAddress = status.ipAddress
-        device.guestMACAddress = status.macAddress
-    }
-
-    private func discoverGuest(for device: MatterDevice) async {
-        guard device.vmState == .running else { return }
-        do {
-            let result = try await guestControlClient.discover(deviceID: device.id)
-            device.guestIPAddress = result.address
-            device.isOn = result.state.isOn
-            device.isCommissioned = result.state.isCommissioned
-        } catch {
-            device.vmState = .failed
-        }
+        if selectedDeviceID == device.id { selectedDeviceID = nil }
+        Task { await store.delete(device, context: modelContext) }
     }
 
     private func delete(offsets: IndexSet) {
@@ -153,6 +87,7 @@ struct ContentView: View {
 
 private struct DeviceRow: View {
     let device: MatterDevice
+    let snapshot: MatterDeviceSnapshot
 
     var body: some View {
         HStack(spacing: 12) {
@@ -167,9 +102,9 @@ private struct DeviceRow: View {
                 Text(device.kind.displayName)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text(device.vmState.rawValue.capitalized)
+                Text(snapshot.state.rawValue.capitalized)
                     .font(.caption2)
-                    .foregroundStyle(device.vmState == .running ? .green : .secondary)
+                    .foregroundStyle(snapshot.state == .running ? .green : .secondary)
             }
 
             Spacer()
@@ -186,5 +121,6 @@ private struct DeviceRow: View {
 #Preview {
     ContentView()
         .modelContainer(for: MatterDevice.self, inMemory: true)
+        .environment(SimulationStore())
         .frame(minWidth: 800, minHeight: 500)
 }

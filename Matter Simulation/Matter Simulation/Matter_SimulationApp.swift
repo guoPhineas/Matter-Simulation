@@ -10,6 +10,9 @@ import SwiftData
 
 @main
 struct Matter_SimulationApp: App {
+    @NSApplicationDelegateAdaptor(AppLifecycle.self) private var lifecycle
+    @State private var store = SimulationStore()
+
     var sharedModelContainer: ModelContainer = {
         let schema = Schema([
             MatterDevice.self,
@@ -26,6 +29,8 @@ struct Matter_SimulationApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .environment(store)
+                .onAppear { lifecycle.store = store }
         }
         .modelContainer(sharedModelContainer)
     }

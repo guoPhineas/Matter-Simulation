@@ -2,22 +2,28 @@
 //  AddDeviceView.swift
 //  Matter Simulation
 //
-//  Created by Phineas Guo on 2026/10/27.
+//  Created by Phineas Guo on 2026/10/29.
 //
-
 import SwiftUI
 import Swift_Matter
-import AppKit
 
 struct AddDeviceView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var kind: MatterDeviceKind = .light
-    @State private var diskImagePath = ""
+    @State private var port: Int
+    @State private var discriminator = Int.random(in: 0...4095)
+    @State private var setupPIN = Int(MatterSetupPayload.randomPasscode())
     @State private var validationMessage: String?
+    let usedPorts: Set<Int>
+    let onCreate: (MatterDevice) throws -> Void
 
-    let onCreate: (MatterDevice) -> Void
-
+    init(usedPorts: Set<Int>, onCreate: @escaping (MatterDevice) throws -> Void) {
+        self.usedPorts = usedPorts; self.onCreate = onCreate
+        var available = 5540
+        while usedPorts.contains(available) && available < 65535 { available += 1 }
+        _port = State(initialValue: available)
+    }
     var body: some View {
         NavigationStack {
             Form {
@@ -25,113 +31,50 @@ struct AddDeviceView: View {
                     TextField("Name", text: $name)
                     Picker("Category", selection: $kind) {
                         ForEach(MatterDeviceKind.allCases) { kind in
-                            Label(kind.displayName, systemImage: kind.systemImage)
-                                .tag(kind)
+                            Label(kind.displayName, systemImage: kind.systemImage).tag(kind)
                         }
                     }
                 }
-
-                Section("Linux Guest") {
-                    HStack(spacing: 12) {
-                        Image(systemName: "externaldrive")
-                            .foregroundStyle(.secondary)
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(diskImagePath.isEmpty ? "No disk image selected" : URL(fileURLWithPath: diskImagePath).lastPathComponent)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-
-                            if !diskImagePath.isEmpty {
-                                Text(diskImagePath)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
-                        }
-
-                        Spacer()
-
-                        Button("Choose…") {
-                            chooseDiskImage()
-                        }
-                    }
-                    Text(
-                        "The guest must contain a Matter device agent configured to use DHCP. Its bridged network interface will request an address from the physical router."
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Section("Network") {
+                    TextField("UDP Port", value: $port, format: .number.grouping(.never))
+                    Text("Each device uses the Mac’s network interface and a separate UDP port.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-
-                Section {
-                    Label(
-                        "A pairing code and device UUID will be generated automatically. The device receives its LAN address inside the Linux guest.",
-                        systemImage: "wand.and.stars"
-                    )
-                    .foregroundStyle(.secondary)
+                Section("Commissioning") {
+                    TextField("Discriminator", value: $discriminator, format: .number.grouping(.never))
+                    TextField("Setup PIN", value: $setupPIN, format: .number.grouping(.never))
+                    Button("Generate New Setup PIN") { setupPIN = Int(MatterSetupPayload.randomPasscode()) }
+                    Text("The QR code, manual pairing code, and device UUID are generated automatically.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-
+                Section("Development Identity") {
+                    LabeledContent("Vendor ID", value: "0xFFF1")
+                    LabeledContent("Product ID", value: "0x8000")
+                    Text("Uses the Matter SDK’s public development attestation credentials.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if let validationMessage {
-                    Section {
-                        Text(validationMessage)
-                            .foregroundStyle(.red)
-                    }
+                    Section { Text(validationMessage).foregroundStyle(.red) }
                 }
             }
             .formStyle(.grouped)
             .navigationTitle("Add Matter Device")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
-                }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Create") {
-                        createDevice()
-                    }
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Create", action: createDevice)
+                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }
-        .frame(width: 460, height: 430)
+        .frame(width: 460, height: 560)
     }
-
     private func createDevice() {
-        let trimmedDiskImagePath = diskImagePath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedDiskImagePath.isEmpty else {
-            validationMessage = "Choose a bootable Linux disk image before creating the device."
-            return
-        }
-        guard FileManager.default.fileExists(atPath: trimmedDiskImagePath) else {
-            validationMessage = "The selected Linux disk image could not be found."
-            return
-        }
-
-        let device = MatterDevice(
-            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-            kind: kind,
-            diskImagePath: trimmedDiskImagePath
-        )
-        onCreate(device)
-        dismiss()
-    }
-
-    private func chooseDiskImage() {
-        let panel = NSOpenPanel()
-        panel.title = "Choose Linux Disk Image"
-        panel.message = "Select a bootable Linux guest disk image."
-        panel.prompt = "Choose"
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.treatsFilePackagesAsDirectories = false
-
-        guard panel.runModal() == .OK, let url = panel.url else {
-            return
-        }
-
-        diskImagePath = url.path
-        validationMessage = nil
+        do {
+            guard !usedPorts.contains(port) else { throw MatterError.invalidConfiguration("This UDP port is already assigned to another device.") }
+            let device = MatterDevice(name: name.trimmingCharacters(in: .whitespacesAndNewlines), kind: kind, port: port, discriminator: discriminator, setupPIN: setupPIN)
+            _ = try device.configuration()
+            try onCreate(device); dismiss()
+        } catch { validationMessage = error.localizedDescription }
     }
 }

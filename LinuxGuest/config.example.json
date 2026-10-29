@@ -1,8 +1,0 @@
-{
-  "deviceID": "00000000-0000-0000-0000-000000000000",
-  "name": "Simulated Light",
-  "deviceType": "light",
-  "pairingCode": "1234-5678",
-  "port": 5540,
-  "mdnsName": "matter-simulated-light"
-}

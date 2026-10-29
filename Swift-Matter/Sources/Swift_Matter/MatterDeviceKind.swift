@@ -51,12 +51,25 @@ public enum MatterDeviceKind: String, CaseIterable, Codable, Identifiable, Senda
         }
     }
 
-    public var supportsPowerControl: Bool {
+    public var deviceTypeID: UInt32 {
         switch self {
-        case .light, .switchDevice, .outlet:
-            true
-        case .thermostat, .lock, .sensor:
-            false
+        case .light: 0x0100
+        case .outlet: 0x010a
+        case .switchDevice: 0x000f
+        case .thermostat: 0x0301
+        case .lock: 0x000a
+        case .sensor: 0x0302
+        }
+    }
+    public var supportsPowerControl: Bool { self == .light || self == .outlet }
+    public var applicationClusters: [UInt32] {
+        switch self {
+        case .light: [0x0003, 0x0004, 0x0006]
+        case .outlet: [0x0003, 0x0004, 0x0006]
+        case .switchDevice: [0x0003, 0x003b]
+        case .thermostat: [0x0003, 0x0201]
+        case .lock: [0x0003, 0x0101]
+        case .sensor: [0x0003, 0x0402]
         }
     }
 }

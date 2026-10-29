@@ -2,264 +2,201 @@
 //  DeviceDetailView.swift
 //  Matter Simulation
 //
-//  Created by Phineas Guo on 2026/10/27.
+//  Created by Phineas Guo on 2026/10/29.
 //
-
 import SwiftUI
+import SwiftData
 import Swift_Matter
+import CoreImage.CIFilterBuiltins
+import AppKit
 
 struct DeviceDetailView: View {
+    @Environment(\.modelContext) private var modelContext
     @Bindable var device: MatterDevice
-    @Binding var simulator: MatterDeviceSimulator
-    let virtualMachineManager: MatterVirtualMachineManager
-    let guestControlClient: MatterGuestControlClient
-    @State private var pairingCode = ""
-    @State private var commissioningMessage: String?
-
+    let store: SimulationStore
+    @State private var showingReset = false
     var body: some View {
+        let snapshot = store.snapshot(for: device.id)
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                header
-                stateSection
-                networkSection
-                commissioningSection
+                DeviceHeader(name: device.name, kind: device.kind, commissioned: snapshot.deviceState.isCommissioned)
+                DeviceStateSection(device: device, snapshot: snapshot, store: store)
+                DeviceNetworkSection(device: device, snapshot: snapshot, store: store, start: { Task { await store.start(device, context: modelContext) } })
+                DeviceCommissioningSection(device: device, snapshot: snapshot, store: store)
+                if !snapshot.fabrics.isEmpty { DeviceFabricsSection(fabrics: snapshot.fabrics) }
+                if !snapshot.recentEvents.isEmpty { DeviceEventsSection(events: snapshot.recentEvents) }
+                Button("Factory Reset…", role: .destructive) { showingReset = true }
+                    .disabled(snapshot.state != .running)
             }
             .frame(maxWidth: 760, alignment: .leading)
             .padding(32)
         }
         .navigationTitle(device.name)
-        .onAppear {
-            pairingCode = device.pairingCode
-        }
+        .confirmationDialog("Factory Reset This Device?", isPresented: $showingReset, titleVisibility: .visible) {
+            Button("Factory Reset", role: .destructive) { Task { await store.reset(device) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("This removes the device’s Matter fabrics, credentials, and current state. Remove the old accessory from your controllers before adding it again.") }
     }
+}
 
-    private var header: some View {
+private struct DeviceHeader: View {
+    let name: String
+    let kind: MatterDeviceKind
+    let commissioned: Bool
+    var body: some View {
         HStack(spacing: 16) {
-            Image(systemName: device.kind.systemImage)
-                .font(.system(size: 30))
-                .foregroundStyle(.tint)
-                .frame(width: 64, height: 64)
+            Image(systemName: kind.systemImage)
+                .font(.system(size: 30)).foregroundStyle(.tint).frame(width: 64, height: 64)
                 .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
-
             VStack(alignment: .leading, spacing: 4) {
-                Text(device.name)
-                    .font(.largeTitle.bold())
-                Text(device.kind.displayName)
-                    .foregroundStyle(.secondary)
+                Text(name).font(.largeTitle.bold())
+                Text(kind.displayName).foregroundStyle(.secondary)
             }
-
             Spacer()
-
-            Label(
-                device.isCommissioned ? "Commissioned" : "Ready to commission",
-                systemImage: device.isCommissioned ? "checkmark.seal.fill" : "circle.dashed"
-            )
-            .foregroundStyle(device.isCommissioned ? .green : .secondary)
+            Label(commissioned ? "Commissioned" : "Not commissioned", systemImage: commissioned ? "checkmark.seal.fill" : "circle.dashed")
+                .foregroundStyle(commissioned ? .green : .secondary)
         }
     }
-
-    private var stateSection: some View {
+}
+private struct DeviceStateSection: View {
+    let device: MatterDevice
+    let snapshot: MatterDeviceSnapshot
+    let store: SimulationStore
+    var body: some View {
         GroupBox("Current State") {
             VStack(alignment: .leading, spacing: 16) {
                 if device.kind.supportsPowerControl {
-                    HStack {
-                        Label("Power", systemImage: device.isOn ? "lightbulb.fill" : "lightbulb")
-                        Spacer()
-                        Toggle("Power", isOn: Binding(
-                            get: { device.isOn },
-                            set: { newValue in
-                                Task {
-                                    await setPower(newValue)
-                                }
-                            }
-                        ))
-                        .labelsHidden()
+                    Toggle("Power", isOn: Binding(get: { snapshot.deviceState.isOn }, set: { value in Task { await store.setPower(device, value: value) } }))
+                } else if device.kind == .lock {
+                    Toggle("Locked", isOn: Binding(get: { snapshot.deviceState.isLocked }, set: { value in Task { await store.setLocked(device, value: value) } }))
+                } else if device.kind == .sensor || device.kind == .thermostat {
+                    LabeledContent("Temperature", value: snapshot.deviceState.temperature.formatted(.number.precision(.fractionLength(1))) + " °C")
+                    Slider(value: Binding(get: { snapshot.deviceState.temperature }, set: { value in Task { await store.setTemperature(device, value: value) } }), in: -20...50, step: 0.5)
+                        .accessibilityLabel("Simulated temperature")
+                    if device.kind == .thermostat {
+                        LabeledContent("Heating Setpoint", value: snapshot.deviceState.heatingSetpoint.formatted(.number.precision(.fractionLength(1))) + " °C")
                     }
                 } else {
-                    Label("This device category exposes status only.", systemImage: "info.circle")
-                        .foregroundStyle(.secondary)
+                    LabeledContent("Position", value: snapshot.deviceState.isOn ? "1" : "0")
+                    Button("Toggle Switch") { Task { await store.toggleSwitch(device) } }
                 }
             }
+            .disabled(snapshot.state != .running)
             .padding(.vertical, 4)
         }
     }
-
-    private var networkSection: some View {
+}
+private struct DeviceNetworkSection: View {
+    let device: MatterDevice
+    let snapshot: MatterDeviceSnapshot
+    let store: SimulationStore
+    let start: () -> Void
+    var body: some View {
         GroupBox("Network Endpoint") {
             VStack(alignment: .leading, spacing: 10) {
                 DetailRow(label: "Device UUID", value: device.id.uuidString)
-                DetailRow(
-                    label: "Guest DHCP address",
-                    value: device.guestIPAddress ?? "Waiting for Linux guest"
-                )
-                DetailRow(
-                    label: "Guest MAC address",
-                    value: device.guestMACAddress ?? "Assigned by Virtualization.framework"
-                )
-                DetailRow(label: "Linux disk image", value: device.diskImagePath)
-                Label(
-                    vmStatusText,
-                    systemImage: vmStatusSymbol
-                )
-                .foregroundStyle(device.vmState == .running ? .green : .secondary)
-                if let lastError = virtualMachineManager.statuses[device.id]?.errorMessage {
-                    Text(lastError)
-                        .font(.caption)
-                        .foregroundStyle(.red)
+                DetailRow(label: "UDP Port", value: String(device.port))
+                DetailRow(label: "Transport", value: "Native IPv6 / UDP")
+                ForEach(snapshot.addresses, id: \.self) { address in
+                    DetailRow(label: "Host Address", value: address)
                 }
-                HStack {
-                    Button(device.vmState == .running ? "Stop Linux guest" : "Start Linux guest") {
-                        toggleVirtualMachine()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(device.vmState == .starting || device.vmState == .stopping)
+                Label(snapshot.state.rawValue.capitalized, systemImage: snapshot.state == .running ? "network" : "network.slash")
+                    .foregroundStyle(snapshot.state == .running ? .green : .secondary)
+                if let error = snapshot.lastError { Text(error).font(.caption).foregroundStyle(.red) }
+                Button(snapshot.state == .running ? "Stop Device" : "Start Device") {
+                    if snapshot.state == .running { Task { await store.stop(device) } } else { start() }
                 }
+                .buttonStyle(.borderedProminent)
+                .disabled(snapshot.state == .starting || snapshot.state == .stopping)
             }
             .padding(.vertical, 4)
         }
     }
-
-    private var commissioningSection: some View {
+}
+private struct DeviceCommissioningSection: View {
+    let device: MatterDevice
+    let snapshot: MatterDeviceSnapshot
+    let store: SimulationStore
+    var body: some View {
         GroupBox("Add This Device to Matter") {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Scan the QR code or enter this pairing code from another Matter controller on the local network.")
+                Text("Scan this QR code or enter the manual pairing code in a Matter controller on the same local network.")
                     .foregroundStyle(.secondary)
-
-                HStack {
-                    Image(systemName: "qrcode")
-                        .font(.system(size: 50))
-                        .frame(width: 72, height: 72)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Pairing code")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text(pairingCode)
-                            .font(.title2.monospaced().bold())
-                            .textSelection(.enabled)
+                if snapshot.enhancedCommissioningWindow {
+                    Text("Use the pairing code provided by the controller that opened this commissioning window.")
+                        .foregroundStyle(.secondary)
+                } else if let payload = try? device.configuration().setupPayload() {
+                    HStack(spacing: 20) {
+                        MatterQRCode(payload: payload.qrCode)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Manual Pairing Code").font(.caption).foregroundStyle(.secondary)
+                            Text(payload.manualCode).font(.title2.monospaced().bold()).textSelection(.enabled)
+                            Button("Copy Code") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(payload.manualCode, forType: .string) }
+                        }
                     }
-
-                    Spacer()
+                    DisclosureGroup("Setup Payload") { Text(payload.qrCode).font(.caption.monospaced()).textSelection(.enabled) }
                 }
-
-                HStack {
-                    TextField("Enter pairing code", text: $pairingCode)
-                        .textFieldStyle(.roundedBorder)
-                    Button("Commission") {
-                        commissionDevice()
+                if snapshot.commissioningWindowOpen, let deadline = snapshot.commissioningDeadline {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Label("Commissioning window: \(max(0, Int(deadline.timeIntervalSince(context.date)))) seconds remaining", systemImage: "qrcode.viewfinder")
+                            .foregroundStyle(.green)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(pairingCode != device.pairingCode || device.isCommissioned)
-                }
-
-                if let commissioningMessage {
-                    Label(commissioningMessage, systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                } else {
+                    Button("Open Commissioning Window") { Task { await store.openWindow(device) } }
+                        .buttonStyle(.borderedProminent).disabled(snapshot.state != .running)
                 }
             }
             .padding(.vertical, 4)
         }
     }
-
-    private func commissionDevice() {
-        guard pairingCode == device.pairingCode else {
-            commissioningMessage = "The pairing code is invalid."
-            return
+}
+private struct MatterQRCode: View {
+    let payload: String
+    @State private var image: NSImage?
+    var body: some View {
+        Group {
+            if let image { Image(nsImage: image).interpolation(.none).resizable().scaledToFit() }
+            else { ProgressView() }
         }
-        Task {
-            do {
-                let state = try await guestControlClient.send(
-                    MatterControlMessage(
-                        kind: .commission,
-                        deviceID: device.id,
-                        pairingCode: pairingCode
-                    ),
-                    to: try guestAddress()
-                )
-                device.isCommissioned = state.isCommissioned
-                device.isOn = state.isOn
-                commissioningMessage = "The Linux guest accepted the commissioning request."
-            } catch {
-                commissioningMessage = error.localizedDescription
-            }
-        }
-    }
-
-    private func setPower(_ value: Bool) async {
-        do {
-            let state = try await guestControlClient.send(
-                MatterControlMessage(
-                    kind: .setPower,
-                    deviceID: device.id,
-                    requestedPower: value
-                ),
-                to: try guestAddress()
-            )
-            device.isOn = state.isOn
-            device.isCommissioned = state.isCommissioned
-        } catch {
-            commissioningMessage = error.localizedDescription
-        }
-    }
-
-    private func guestAddress() throws -> String {
-        guard let address = device.guestIPAddress, !address.isEmpty else {
-            throw MatterGuestControlError.deviceNotFound
-        }
-        return address
-    }
-
-    private var vmStatusText: String {
-        switch device.vmState {
-        case .running:
-            "Linux guest is running with bridged networking"
-        case .starting:
-            "Starting Linux guest"
-        case .stopping:
-            "Stopping Linux guest"
-        case .failed:
-            "Linux guest failed to start"
-        case .stopped:
-            "Linux guest is stopped"
-        }
-    }
-
-    private var vmStatusSymbol: String {
-        device.vmState == .running ? "network" : "network.slash"
-    }
-
-    private func toggleVirtualMachine() {
-        Task {
-            if device.vmState == .running {
-                await virtualMachineManager.stop(deviceID: device.id)
-            } else {
-                await virtualMachineManager.start(
-                    deviceID: device.id,
-                    guest: device.guestConfiguration
-                )
-            }
-            if let status = virtualMachineManager.statuses[device.id] {
-                device.vmState = status.state
-                device.guestIPAddress = status.ipAddress
-                device.guestMACAddress = status.macAddress
+        .frame(width: 136, height: 136).padding(12).background(.white, in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityLabel("Matter commissioning QR code")
+        .task(id: payload) {
+            let filter = CIFilter.qrCodeGenerator(); filter.message = Data(payload.utf8); filter.correctionLevel = "M"
+            if let output = filter.outputImage, let cgImage = CIContext().createCGImage(output.transformed(by: CGAffineTransform(scaleX: 8, y: 8)), from: output.extent.applying(CGAffineTransform(scaleX: 8, y: 8))) {
+                image = NSImage(cgImage: cgImage, size: .zero)
             }
         }
     }
 }
-
+private struct DeviceFabricsSection: View {
+    let fabrics: [MatterFabric]
+    var body: some View {
+        GroupBox("Matter Fabrics") {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(fabrics) { fabric in
+                    DetailRow(label: fabric.label.isEmpty ? "Fabric \(fabric.index)" : fabric.label, value: String(format: "%016llX", fabric.fabricID))
+                }
+            }
+            .padding(.vertical, 4)
+        }
+    }
+}
+private struct DeviceEventsSection: View {
+    let events: [String]
+    var body: some View {
+        DisclosureGroup("Recent Activity") {
+            Text(events.joined(separator: "\n")).font(.caption.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
 private struct DetailRow: View {
     let label: String
     let value: String
-
     var body: some View {
-        HStack {
-            Text(label)
-                .foregroundStyle(.secondary)
+        HStack(alignment: .top) {
+            Text(label).foregroundStyle(.secondary)
             Spacer()
-            Text(value)
-                .font(.body.monospaced())
-                .textSelection(.enabled)
+            Text(value).font(.body.monospaced()).textSelection(.enabled).multilineTextAlignment(.trailing)
         }
     }
 }
