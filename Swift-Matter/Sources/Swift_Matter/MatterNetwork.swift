@@ -20,6 +20,10 @@ final class MatterUDPTransport: @unchecked Sendable {
             queue.async {
                 do {
                     let parameters = NWParameters.udp
+                    guard let ipOptions = parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options else {
+                        throw MatterError.network("IPv4 protocol options are unavailable.")
+                    }
+                    ipOptions.version = .v4
                     parameters.allowLocalEndpointReuse = false
                     let listener = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: port)!)
                     self.listener = listener; self.stopped = false; self.startContinuation = continuation
@@ -75,7 +79,7 @@ final class MatterUDPTransport: @unchecked Sendable {
             defer { current = entry.pointee.ifa_next }
             let flags = Int32(entry.pointee.ifa_flags)
             guard flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0, let address = entry.pointee.ifa_addr,
-                  address.pointee.sa_family == UInt8(AF_INET6) || address.pointee.sa_family == UInt8(AF_INET) else { continue }
+                  address.pointee.sa_family == UInt8(AF_INET) else { continue }
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             if getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 { result.append(String(decoding: host.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }, as: UTF8.self)) }
         }; return result.sorted()

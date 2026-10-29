@@ -13,7 +13,9 @@ swift test --package-path Swift-Matter
 xcodebuild -project 'Matter Simulation/Matter Simulation.xcodeproj' -scheme 'Matter Simulation' -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build
 ```
 
-Allow local-network access when macOS requests it. The selected UDP port and mDNS traffic must be reachable from the controller. Devices use on-network commissioning; no BLE or Wi-Fi credential transfer is needed because the Mac is already on the network.
+Allow local-network access when macOS requests it. The runtime listens exclusively on IPv4 UDP and the GUI lists active non-loopback IPv4 host addresses. The selected UDP port and mDNS traffic must be reachable from the controller. Devices use on-network commissioning; no BLE or Wi-Fi credential transfer is needed because the Mac is already on the network.
+
+IPv4-only transport is an experimental compatibility choice. Controllers that require IPv6 will not be able to connect. Bonjour service publication still uses the system-managed host name, whose resolution may also include IPv6 addresses; a controller must use an IPv4 address for this runtime.
 
 ## Package architecture
 
@@ -46,7 +48,7 @@ chip-tool onoff subscribe on-off 0 30 1 1
 
 Verify that a GUI toggle produces an attribute report, a controller command updates the GUI, and restarting the app retains the fabric and device state. Repeat with a second device on another port and a different node ID. Factory Reset removes local fabrics and state; remove the previous accessory entry from controllers before pairing again.
 
-The tests include official SPAKE2+, AES-CCM, and operational-certificate vectors, malformed input rejection, replay protection, private atomic storage, and an actual IPv6 loopback UDP commissioning/control exercise. Loopback tests are not a substitute for independent-controller and multicast discovery tests.
+The tests include official SPAKE2+, AES-CCM, and operational-certificate vectors, malformed input rejection, replay protection, private atomic storage, and an actual IPv4 loopback UDP commissioning/control exercise. Loopback tests are not a substitute for independent-controller and multicast discovery tests.
 
 ## Independent controller test
 
@@ -64,8 +66,8 @@ npm install --no-save --package-lock=false @project-chip/matter.js@0.16.5 @matte
 node Scripts/interop-controller.mjs /tmp/swift-matter-interop
 ```
 
-The script supplies a known IPv6 loopback endpoint in place of multicast discovery. It then independently performs PASE, attestation/CSR processing, certificate installation, CASE, commissioning completion, full attribute reads, OnOff commands, forced attribute reads, and a subscription report. It records the result in `result.json`; the Swift fixture records final device state and activity. The fixture closes when the controller writes `done`, or after two minutes. Use a new directory for each fresh commissioning run.
+The script supplies a known IPv4 loopback endpoint (`127.0.0.1`) in place of multicast discovery. It then independently performs PASE, attestation/CSR processing, certificate installation, CASE, commissioning completion, full attribute reads, OnOff commands, forced attribute reads, and a subscription report. It records the result in `result.json`; the Swift fixture records final device state and activity. The fixture closes when the controller writes `done`, or after two minutes. Use a new directory for each fresh commissioning run.
 
-On 2026-10-29 this independent test passed with `commissioned`, `on`, and `subscribed` all true. The macOS app Debug build and the 12 automated regression tests also passed; the optional independent-controller fixture is skipped during the default regression run. LAN multicast discovery and Apple Home commissioning were not verified because multicast requests from the test controller returned `EHOSTUNREACH` in the execution environment.
+On 2026-10-29 this independent test passed over a known IPv4 loopback endpoint with `commissioned`, `on`, and `subscribed` all true. The macOS app Debug build and the 12 automated regression tests also passed, including rejection of a valid IPv6 commissioning request; the optional independent-controller fixture is skipped during the default regression run. LAN multicast discovery and Apple Home commissioning were not verified because multicast requests from the test controller returned `EHOSTUNREACH` in the execution environment.
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for reference sources, credentials, test vectors, and dependency licenses.

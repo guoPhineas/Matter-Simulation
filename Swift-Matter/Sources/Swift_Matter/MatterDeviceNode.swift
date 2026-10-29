@@ -141,7 +141,7 @@ public actor MatterDeviceNode {
             }, failure: { [weak self] message in Task { await self?.networkFailure(message) } })
             snapshot.state = .running; snapshot.addresses = MatterUDPTransport.addresses()
             commissioningDeadline = persistent.fabrics.isEmpty ? Date().addingTimeInterval(900) : nil
-            await advertise(); log("Listening on UDP \(configuration.port)"); emit()
+            await advertise(); log("Listening on IPv4 UDP \(configuration.port)"); emit()
             ticker = Task { [weak self] in
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .milliseconds(200)) } catch { break }

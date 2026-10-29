@@ -13,12 +13,12 @@ Environment.default.vars.set('storage.path', directory + '/controller-state');
 const info = JSON.parse(await readFile(directory + '/ready.json', 'utf8'));
 // This test supplies the known loopback endpoint because multicast is unavailable in this host environment.
 MdnsClient.prototype.findOperationalDevice = async function(fabric, nodeId) {
-  return { deviceIdentifier: String(nodeId), addresses: [{ type: 'udp', ip: '::1', port: info.port }], SII: 500, SAI: 300, SAT: 4000 };
+  return { deviceIdentifier: String(nodeId), addresses: [{ type: 'udp', ip: '127.0.0.1', port: info.port }], SII: 500, SAI: 300, SAT: 4000 };
 };
 const controller = new CommissioningController({ environment: { environment: Environment.default, id: 'swift-interop-controller' }, adminFabricLabel: 'Swift Interop', autoConnect: false, autoSubscribe: false });
 try {
   await controller.start();
-  const nodeId = await controller.commissionNode({ commissioning: { regulatoryLocation: 0, regulatoryCountryCode: 'XX' }, discovery: { knownAddress: { type: 'udp', ip: '::1', port: info.port } }, passcode: info.passcode, autoSubscribe: false });
+  const nodeId = await controller.commissionNode({ commissioning: { regulatoryLocation: 0, regulatoryCountryCode: 'XX' }, discovery: { knownAddress: { type: 'udp', ip: '127.0.0.1', port: info.port } }, passcode: info.passcode, autoSubscribe: false });
   console.log('INDEPENDENT_COMMISSIONING_SUCCEEDED', String(nodeId));
   const node = await controller.getNode(nodeId);
   const onoff = node.getClusterClientForDevice(1, OnOff.Cluster);
@@ -36,7 +36,7 @@ try {
   console.log('INDEPENDENT_SUBSCRIPTION_SUCCEEDED');
   await onoff.on();
   if (!await onoff.getOnOffAttribute(true)) throw new Error('Final OnOff read failed');
-  await writeFile(directory + '/result.json', JSON.stringify({ commissioned: true, on: true, subscribed: true, discovery: 'known IPv6 loopback endpoint' }));
+  await writeFile(directory + '/result.json', JSON.stringify({ commissioned: true, on: true, subscribed: true, discovery: 'known IPv4 loopback endpoint' }));
 } catch (error) {
   console.error('INDEPENDENT_COMMISSIONING_FAILED', error);
   process.exitCode = 1;

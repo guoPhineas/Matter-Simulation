@@ -96,7 +96,7 @@ private struct DeviceNetworkSection: View {
             VStack(alignment: .leading, spacing: 10) {
                 DetailRow(label: "Device UUID", value: device.id.uuidString)
                 DetailRow(label: "UDP Port", value: String(device.port))
-                DetailRow(label: "Transport", value: "Native IPv6 / UDP")
+                DetailRow(label: "Transport", value: "Native IPv4 / UDP")
                 ForEach(snapshot.addresses, id: \.self) { address in
                     DetailRow(label: "Host Address", value: address)
                 }

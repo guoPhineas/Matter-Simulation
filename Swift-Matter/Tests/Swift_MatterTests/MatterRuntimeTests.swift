@@ -23,11 +23,11 @@ private final class TestCommissioner {
     var localNodeID: UInt64 = 0
     var remoteNodeID: UInt64 = 0
     init(port: UInt16) throws {
-        socketFD = socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP)
+        socketFD = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
         guard socketFD >= 0 else { throw MatterError.network("Test socket creation failed") }
-        var address = sockaddr_in6(); address.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size); address.sin6_family = sa_family_t(AF_INET6)
-        address.sin6_port = port.bigEndian; address.sin6_addr = in6addr_loopback
-        let connected = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(socketFD, $0, socklen_t(MemoryLayout<sockaddr_in6>.size)) } }
+        var address = sockaddr_in(); address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size); address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = port.bigEndian; address.sin_addr = in_addr(s_addr: INADDR_LOOPBACK.bigEndian)
+        let connected = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(socketFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
         guard connected == 0 else { close(socketFD); throw MatterError.network("Test socket connect failed") }
         var timeout = timeval(tv_sec: 5, tv_usec: 0)
         setsockopt(socketFD, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
@@ -144,6 +144,36 @@ private func testCertificate(publicKey: Data, issuerKey: P256.Signing.PrivateKey
     return MatterTLV.encode(.init(.structure(fields)))
 }
 
+private func expectIPv6CommissioningRejected(port: UInt16) throws {
+    let socketFD = socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP)
+    guard socketFD >= 0 else { throw MatterError.network("IPv6 rejection test socket creation failed") }
+    defer { close(socketFD) }
+    var address = sockaddr_in6()
+    address.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+    address.sin6_family = sa_family_t(AF_INET6)
+    address.sin6_port = port.bigEndian
+    address.sin6_addr = in6addr_loopback
+    let connected = withUnsafePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            Darwin.connect(socketFD, $0, socklen_t(MemoryLayout<sockaddr_in6>.size))
+        }
+    }
+    guard connected == 0 else { throw MatterError.network("IPv6 rejection test socket connect failed") }
+    var timeout = timeval(tv_sec: 0, tv_usec: 300_000)
+    guard setsockopt(socketFD, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0 else {
+        throw MatterError.network("IPv6 rejection test socket timeout setup failed")
+    }
+    let payload = MatterTLV.encode(.init(.structure([.data(1, Data(repeating: 7, count: 32)), .uint(2, 101), .uint(3, 0), .bool(4, false)])))
+    let packet = MatterMessageHeader(counter: 1).encoded + MatterExchangeMessage(initiator: true, opcode: 0x20, exchangeID: 1, payload: payload).encoded
+    let sent = packet.withUnsafeBytes { Darwin.send(socketFD, $0.baseAddress, packet.count, 0) }
+    guard sent == packet.count else { throw MatterError.network("IPv6 rejection test socket send failed") }
+    var response = [UInt8](repeating: 0, count: 2048)
+    let received = recv(socketFD, &response, response.count, 0)
+    let receiveError = errno
+    #expect(received < 0, "The IPv4-only listener must not answer a valid IPv6 commissioning request.")
+    if received < 0 { #expect([EAGAIN, EWOULDBLOCK, ECONNREFUSED].contains(receiveError)) }
+}
+
 @Suite(.serialized)
 struct MatterRuntimeTests {
     @Test(.timeLimit(.minutes(1))) func fullCommissioningAndControlOverUDP() async throws {
@@ -154,6 +184,7 @@ struct MatterRuntimeTests {
         let node = try MatterDeviceNode(configuration: configuration, storage: storage)
         try await node.start()
         do {
+            try expectIPv6CommissioningRejected(port: configuration.port)
             let peer = try TestCommissioner(port: configuration.port)
             try peer.pase(passcode: configuration.passcode)
             let armed = try peer.invoke(cluster: 0x30, command: 0, fields: [.uint(0, 60), .uint(1, 0)])
